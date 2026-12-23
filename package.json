@@ -1,0 +1,8 @@
+{
+  "name": "all-bots",
+  "version": "1.0.0",
+  "scripts": {
+    "start": "node start.js",
+    "postinstall": "cd pubg-shop-bot/backend && npm install && cd ../../ariza && npm install && cd ../psixologiysa && npm install"
+  }
+}
