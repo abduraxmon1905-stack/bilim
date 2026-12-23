@@ -1,0 +1,55 @@
+{
+  "xabarlar": {
+    "5691120058_17": {
+      "mijozId": 8404292145,
+      "yonalish": "🕊 Boshqa mavzu / Shunchaki dardlashish",
+      "murojaatRaqami": 1
+    },
+    "5691120058_33": {
+      "mijozId": 8404292145,
+      "yonalish": "🕊 Boshqa mavzu / Shunchaki dardlashish",
+      "murojaatRaqami": 2
+    },
+    "8441650659_35": {
+      "mijozId": 8404292145,
+      "yonalish": "🕊 Boshqa mavzu / Shunchaki dardlashish",
+      "murojaatRaqami": 2
+    },
+    "5691120058_77": {
+      "mijozId": 8404292145,
+      "yonalish": "🕊 Boshqa mavzu / Shunchaki dardlashish",
+      "murojaatRaqami": 3
+    },
+    "8441650659_79": {
+      "mijozId": 8404292145,
+      "yonalish": "🕊 Boshqa mavzu / Shunchaki dardlashish",
+      "murojaatRaqami": 3
+    }
+  },
+  "murojaatlar": {
+    "1": {
+      "mijozId": 8404292145,
+      "yonalish": "🕊 Boshqa mavzu / Shunchaki dardlashish",
+      "holat": "jarayonda",
+      "vaqt": "15/12/2026"
+    },
+    "2": {
+      "mijozId": 8404292145,
+      "yonalish": "🕊 Boshqa mavzu / Shunchaki dardlashish",
+      "holat": "yangi",
+      "vaqt": "15/12/2026"
+    },
+    "3": {
+      "mijozId": 8404292145,
+      "yonalish": "🕊 Boshqa mavzu / Shunchaki dardlashish",
+      "holat": "hal_qilindi",
+      "vaqt": "15/12/2026"
+    }
+  },
+  "foydalanuvchilar": [
+    8404292145,
+    9166864006,
+    7310610067
+  ],
+  "jamiMurojaatlar": 3
+}
