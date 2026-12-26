@@ -16,12 +16,14 @@ function extractAmount(text) {
       ),
       "",
     );
+
   if (
     /➖|spisanie|списание|pokupka|покупка|oplata|оплата|yechildi|chiqim|xarid/.test(
       t,
     )
-  )
+  ) {
     return null;
+  }
 
   const m =
     t.match(new RegExp(`(?:➕|\\+)\\s*${NUM}\\s*${CUR}`)) ||
@@ -45,4 +47,5 @@ async function generateUniqueAmount(db, basePrice) {
   }
   throw new Error("Bo'sh summa qolmadi");
 }
+
 module.exports = { extractAmount, generateUniqueAmount };

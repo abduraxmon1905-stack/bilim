@@ -13,14 +13,14 @@ const ADMIN_IDS = (process.env.ADMIN_IDS || "")
   .map(Number)
   .filter(Boolean);
 
-const som = (n) => `${Number(n).toLocaleString("ru-RU")} so'm`;
+const isAdmin = (id) => ADMIN_IDS.includes(Number(id));
+const som = (n) => `${Number(n || 0).toLocaleString("ru-RU")} so'm`;
 
 // Kanal postidan narxni aniq ajratib olish (600ming, 1.2 mln, 600 000 so'm, 600k)
 function extractAccountPrice(text) {
   if (!text) return null;
   const clean = text.replace(/[‘’ʻʼ`]/g, "'");
 
-  // 1-usul: "Narxi: 600ming" / "Narxi: 1.5 mln" / "Narxi: 600 000"
   const narxMatch = clean.match(/narxi\s*[:\-]?\s*([^\n]+)/i);
   const target = narxMatch ? narxMatch[1] : clean;
 
@@ -28,7 +28,6 @@ function extractAccountPrice(text) {
   const numMatch = pLower.match(/(\d+(?:[.,]\d+)?)/);
   if (!numMatch) return null;
 
-  // "600ming", "600k", "1.2mln", "1,5million"
   if (/mln|million/i.test(pLower)) {
     return Math.round(parseFloat(numMatch[1].replace(",", ".")) * 1_000_000);
   }
@@ -36,7 +35,6 @@ function extractAccountPrice(text) {
     return Math.round(parseFloat(numMatch[1].replace(",", ".")) * 1_000);
   }
 
-  // "600 000 so'm" / "600,000 uzs"
   const fullMatch = target.match(/(\d[\d .,]*)[\s]*(?:so'?m|uzs|сум)?/i);
   if (fullMatch) {
     const val = Number(fullMatch[1].replace(/\D/g, ""));
@@ -52,7 +50,6 @@ function buildDynamicRanges(prices) {
   const minPrice = Math.min(...prices);
   const maxPrice = Math.max(...prices);
 
-  // Hamma akkaunt bir xil narxda yoki 1 ta bo'lsa
   if (minPrice === maxPrice) {
     return [
       {
@@ -64,7 +61,6 @@ function buildDynamicRanges(prices) {
     ];
   }
 
-  // 4 ta teng oraliq (10 mingga yaxlitlangan)
   const steps = Math.min(4, prices.length);
   const stepSize =
     Math.ceil((maxPrice - minPrice) / steps / 10000) * 10000 || 50000;
@@ -104,12 +100,26 @@ const notify = (id, text, extra) =>
     .sendMessage(id, text, extra)
     .catch((e) => console.error("[SEND]", e.message));
 
-// Bosh menyu klaviaturasi (qayta ishlatish uchun)
-const mainMenuKb = () =>
-  new InlineKeyboard()
+// Bosh menyu klaviaturasi (Adminlar uchun Admin panel tugmasi ham chiqadi)
+const mainMenuKb = (userId) => {
+  const kb = new InlineKeyboard()
     .webApp("💎 UC / Olmos sotib olish", process.env.WEBAPP_URL)
     .row()
     .text("🎮 PUBG akkauntlar", "accounts");
+
+  if (isAdmin(userId)) {
+    kb.row().text("📊 Admin panel (Hisobot & Navbat)", "admin_panel");
+  }
+  return kb;
+};
+
+const adminMenuKb = () =>
+  new InlineKeyboard()
+    .text("⏳ UC tushirish kerak", "admin_pending")
+    .row()
+    .text("📊 Oylik hisobot", "admin_stats")
+    .row()
+    .text("🏠 Bosh menyu", "home");
 
 const mainMenuText = (name) =>
   `Salom, ${name}! 👋\nPastdagi <b>💎 Do‘kon</b> tugmasi orqali UC va Olmos sotib oling yoki sotuvdagi akkauntlarni ko‘ring.`;
@@ -118,8 +128,154 @@ bot.command("start", async (ctx) => {
   await saveUser(ctx.from);
   await ctx.reply(mainMenuText(ctx.from.first_name), {
     parse_mode: "HTML",
-    reply_markup: mainMenuKb(),
+    reply_markup: mainMenuKb(ctx.from.id),
   });
+});
+
+// Admin buyrug'i
+bot.command("admin", async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return;
+  await ctx.reply("🛠 <b>Admin panel</b>\nKerakli bo‘limni tanlang:", {
+    parse_mode: "HTML",
+    reply_markup: adminMenuKb(),
+  });
+});
+
+// Admin panelga kirish (tugma orqali)
+bot.callbackQuery("admin_panel", async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return ctx.answerCallbackQuery("Ruxsat yo'q");
+  await ctx.answerCallbackQuery();
+  await ctx
+    .editMessageText("🛠 <b>Admin panel</b>\nKerakli bo‘limni tanlang:", {
+      parse_mode: "HTML",
+      reply_markup: adminMenuKb(),
+    })
+    .catch(() =>
+      ctx.reply("🛠 <b>Admin panel</b>\nKerakli bo‘limni tanlang:", {
+        parse_mode: "HTML",
+        reply_markup: adminMenuKb(),
+      }),
+    );
+});
+
+// Oylik va bugungi hisobot (aylanma + foyda + buyurtmalar soni)
+bot.callbackQuery("admin_stats", async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return ctx.answerCallbackQuery("Ruxsat yo'q");
+  await ctx.answerCallbackQuery();
+
+  const monthly = (
+    await pool.query(
+      `SELECT
+         COUNT(*)::int AS orders_count,
+         COALESCE(SUM(amount_uzs), 0) AS total_turnover,
+         COALESCE(SUM(profit_uzs), 0) AS total_profit
+       FROM uc_orders
+       WHERE status IN ('paid', 'completed')
+         AND created_at >= DATE_TRUNC('month', NOW())`,
+    )
+  ).rows[0];
+
+  const today = (
+    await pool.query(
+      `SELECT
+         COUNT(*)::int AS orders_count,
+         COALESCE(SUM(amount_uzs), 0) AS total_turnover,
+         COALESCE(SUM(profit_uzs), 0) AS total_profit
+       FROM uc_orders
+       WHERE status IN ('paid', 'completed')
+         AND created_at >= DATE_TRUNC('day', NOW())`,
+    )
+  ).rows[0];
+
+  const queueCount = (
+    await pool.query(
+      `SELECT COUNT(*)::int AS cnt FROM uc_orders WHERE status = 'paid'`,
+    )
+  ).rows[0].cnt;
+
+  const usersCount = (
+    await pool.query(`SELECT COUNT(*)::int AS cnt FROM users`)
+  ).rows[0].cnt;
+
+  const backKb = new InlineKeyboard()
+    .text("⏳ UC tushirish kerak", "admin_pending")
+    .row()
+    .text("🔙 Admin panel", "admin_panel")
+    .text("🏠 Bosh menyu", "home");
+
+  await ctx
+    .editMessageText(
+      `📊 <b>Savdo va foyda hisoboti</b>\n\n` +
+        `📅 <b>Shu oy (joriy oy):</b>\n` +
+        `• Buyurtmalar: <b>${monthly.orders_count} ta</b>\n` +
+        `• Aylanma (tushgan pul): <b>${som(monthly.total_turnover)}</b>\n` +
+        `• Sof foyda: <b>${som(monthly.total_profit)}</b>\n\n` +
+        `☀️ <b>Bugun:</b>\n` +
+        `• Buyurtmalar: <b>${today.orders_count} ta</b>\n` +
+        `• Aylanma: <b>${som(today.total_turnover)}</b>\n` +
+        `• Sof foyda: <b>${som(today.total_profit)}</b>\n\n` +
+        `⏳ <b>Hozir UC kutayotganlar:</b> <b>${queueCount} ta</b>\n` +
+        `👥 <b>Jami foydalanuvchilar:</b> <b>${usersCount} ta</b>`,
+      { parse_mode: "HTML", reply_markup: backKb },
+    )
+    .catch(() => {});
+});
+
+// UC tushirilishi kerak bo'lgan to'langan buyurtmalar ro'yxati
+bot.callbackQuery("admin_pending", async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return ctx.answerCallbackQuery("Ruxsat yo'q");
+  await ctx.answerCallbackQuery();
+
+  const { rows } = await pool.query(
+    `SELECT o.*, p.uc_amount, u.full_name, u.username
+     FROM uc_orders o
+     JOIN uc_packages p ON o.package_id = p.id
+     JOIN users u ON o.user_id = u.telegram_id
+     WHERE o.status = 'paid'
+     ORDER BY o.created_at ASC
+     LIMIT 15`,
+  );
+
+  const backKb = new InlineKeyboard()
+    .text("🔙 Admin panel", "admin_panel")
+    .text("🏠 Bosh menyu", "home");
+
+  if (!rows.length) {
+    return ctx
+      .editMessageText(
+        "✅ <b>Hozircha UC tushirilishi kerak bo‘lgan buyurtma yo‘q.</b>\nHammasi bajarilgan!",
+        { parse_mode: "HTML", reply_markup: backKb },
+      )
+      .catch(() => {});
+  }
+
+  await ctx.reply(
+    `⏳ <b>UC tushirish kerak bo‘lgan buyurtmalar (${rows.length} ta):</b>`,
+    { parse_mode: "HTML" },
+  );
+
+  for (const o of rows) {
+    const buyerTag = o.username
+      ? `@${o.username}`
+      : `<a href="tg://user?id=${o.user_id}">${o.full_name || "Mijoz"}</a>`;
+    await ctx.reply(
+      `🧾 <b>Buyurtma #${o.id}</b>\n` +
+        `👤 Mijoz: ${buyerTag} (<code>${o.user_id}</code>)\n` +
+        `💎 Paket: <b>${o.uc_amount} UC</b>\n` +
+        `🎮 PUBG ID: <code>${o.pubg_id}</code>\n` +
+        `🏷 Nickname: <b>${o.nickname || "—"}</b>\n` +
+        `💵 To‘lov: <b>${som(o.amount_uzs)}</b> (foyda: ${som(o.profit_uzs)})`,
+      {
+        parse_mode: "HTML",
+        reply_markup: new InlineKeyboard().text(
+          "✅ UC tashlandi",
+          `uc_done:${o.id}`,
+        ),
+      },
+    );
+  }
+
+  await ctx.reply("Admin panelga qaytish:", { reply_markup: backKb });
 });
 
 // Bosh menyuga qaytish (Orqaga)
@@ -128,17 +284,17 @@ bot.callbackQuery("home", async (ctx) => {
   await ctx
     .editMessageText(mainMenuText(ctx.from.first_name), {
       parse_mode: "HTML",
-      reply_markup: mainMenuKb(),
+      reply_markup: mainMenuKb(ctx.from.id),
     })
     .catch(() =>
       ctx.reply(mainMenuText(ctx.from.first_name), {
         parse_mode: "HTML",
-        reply_markup: mainMenuKb(),
+        reply_markup: mainMenuKb(ctx.from.id),
       }),
     );
 });
 
-// 1. Dinamik byudjet tanlash menyusi (eng kam va eng ko'p narx asosida)
+// 1. Dinamik byudjet tanlash menyusi
 bot.callbackQuery("accounts", async (ctx) => {
   await ctx.answerCallbackQuery();
 
@@ -226,7 +382,6 @@ bot.callbackQuery(/^budget:(\d+):(\d+)$/, async (ctx) => {
     { parse_mode: "HTML" },
   );
 
-  // Kanaldan postni xuddi o'zidek (video, rasm, matn) ko'chirib yuborish
   for (const a of rows) {
     try {
       await ctx.api.copyMessage(ctx.chat.id, a.channel_id, a.message_id);
@@ -240,14 +395,13 @@ bot.callbackQuery(/^budget:(\d+):(\d+)$/, async (ctx) => {
   });
 });
 
-// Kanal sinxronizatsiyasi (yangi va tahrirlangan postlar)
+// Kanal sinxronizatsiyasi
 bot.on(["channel_post", "edited_channel_post"], async (ctx) => {
   const post = ctx.msg;
   if (post.chat.id !== CHANNEL_ID) return;
   const text = post.text || post.caption || "";
   if (!text) return;
 
-  // PUBG akkaunt postini tekshirish
   const lower = text.toLowerCase();
   const isAccountPost =
     lower.includes("akkaunt") ||
@@ -272,23 +426,26 @@ bot.on(["channel_post", "edited_channel_post"], async (ctx) => {
   );
 });
 
+// Admin "UC tashlandi" tugmasini bosganda
 bot.callbackQuery(/^uc_done:(\d+)$/, async (ctx) => {
-  if (!ADMIN_IDS.includes(ctx.from.id))
-    return ctx.answerCallbackQuery("Ruxsat yo'q");
+  if (!isAdmin(ctx.from.id)) return ctx.answerCallbackQuery("Ruxsat yo'q");
   const { rows } = await pool.query(
     `UPDATE uc_orders SET status='completed' WHERE id=$1 AND status='paid' RETURNING *`,
     [ctx.match[1]],
   );
-  if (rows[0])
+  if (rows[0]) {
     await notify(
       rows[0].user_id,
-      `✅ Buyurtma #${rows[0].id}: UC yuborildi (ID: ${rows[0].pubg_id}).`,
+      `✅ Buyurtma #${rows[0].id}: UC yuborildi!\nPUBG ID: <code>${rows[0].pubg_id}</code>${rows[0].nickname ? `\nNickname: <b>${rows[0].nickname}</b>` : ""}`,
+      { parse_mode: "HTML" },
     );
+  }
   await ctx.answerCallbackQuery(
-    rows[0] ? "Tasdiqlandi" : "Allaqachon bajarilgan",
+    rows[0] ? "✅ Tasdiqlandi" : "Allaqachon bajarilgan",
   );
   await ctx.editMessageReplyMarkup().catch(() => {});
 });
+
 bot.catch((e) => console.error("[BOT]", e.error));
 
 const app = express();
@@ -303,7 +460,6 @@ const wrap = (fn) => (req, res) =>
       .json({ error: "Server xatosi. Birozdan so'ng qayta urining." });
   });
 
-// Telegram initData imzosini tekshirish
 function auth(req, res, next) {
   const p = new URLSearchParams(req.headers["x-init-data"] || "");
   const hash = p.get("hash");
@@ -366,7 +522,6 @@ app.post(
       }
 
       if (game === "pubg") {
-        // 1-urinish: api.isan.eu.org
         try {
           const r = await fetch(
             `https://api.isan.eu.org/nickname/pubgm?id=${encodeURIComponent(cleanId)}`,
@@ -378,7 +533,6 @@ app.post(
           }
         } catch (_) {}
 
-        // 2-urinish: .env da qo'shimcha PUBG API berilgan bo'lsa
         if (process.env.PUBG_CHECK_API_URL) {
           try {
             const r2 = await fetch(
@@ -405,15 +559,23 @@ app.post(
   }),
 );
 
+// Buyurtma yaratish (PUBG ID + Nickname bilan)
 app.post(
   "/api/create-order",
   auth,
   wrap(async (req, res) => {
-    const { packageId, pubgId } = req.body || {};
-    if (!Number.isInteger(packageId) || !/^\d{5,15}$/.test(pubgId || ""))
+    const { packageId, pubgId, nickname } = req.body || {};
+    const cleanId = String(pubgId || "").trim();
+    const cleanNick = String(nickname || "")
+      .trim()
+      .slice(0, 80);
+
+    if (!Number.isInteger(packageId) || !/^\d{5,15}$/.test(cleanId)) {
       return res
         .status(400)
         .json({ error: "PUBG ID 5–15 ta raqam bo'lishi kerak." });
+    }
+
     await saveUser(req.user);
     const db = await pool.connect();
     try {
@@ -430,12 +592,13 @@ app.post(
       }
       const amount = await generateUniqueAmount(db, pkg.price_uzs);
       const { rows } = await db.query(
-        `INSERT INTO uc_orders (user_id, package_id, pubg_id, base_price, amount_uzs, profit_uzs)
-         VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+        `INSERT INTO uc_orders (user_id, package_id, pubg_id, nickname, base_price, amount_uzs, profit_uzs)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
         [
           req.user.id,
           pkg.id,
-          pubgId,
+          cleanId,
+          cleanNick || null,
           pkg.price_uzs,
           amount,
           amount - pkg.midasbuy_cost,
@@ -470,48 +633,78 @@ app.get(
   }),
 );
 
-// MacroDroid
+// MacroDroid SMS Webhook (mijoz va adminga to'liq ma'lumot yuboradi)
 app.post(
   "/api/payment-webhook",
   wrap(async (req, res) => {
     const secret = process.env.WEBHOOK_SECRET;
     if (!secret || req.headers["x-webhook-secret"] !== secret)
       return res.status(401).json({ error: "Ruxsat yo'q" });
+
     const amount = extractAmount(
       typeof req.body === "string" ? req.body : req.body?.text,
     );
-    if (!amount) return res.json({ ok: false });
+    if (!amount) return res.json({ ok: false, reason: "Summa topilmadi" });
+
     const order = (
       await pool.query(
-        `UPDATE uc_orders SET status='paid' WHERE amount_uzs=$1 AND status='pending'
-         AND created_at >= NOW() - INTERVAL '20 minutes' RETURNING *`,
+        `UPDATE uc_orders o
+         SET status = 'paid'
+         FROM uc_packages p, users u
+         WHERE o.package_id = p.id
+           AND o.user_id = u.telegram_id
+           AND o.amount_uzs = $1
+           AND o.status = 'pending'
+           AND o.created_at >= NOW() - INTERVAL '20 minutes'
+         RETURNING o.*, p.uc_amount, u.full_name, u.username`,
         [amount],
       )
     ).rows[0];
+
     if (!order) {
       for (const id of ADMIN_IDS)
         await notify(
           id,
-          `⚠️ ${som(amount)} tushdi, mos buyurtma topilmadi. Qo'lda tekshiring.`,
+          `⚠️ <b>Noma'lum to'lov tushdi!</b>\nSumma: <b>${som(amount)}</b>\n<i>20 daqiqa ichida mos buyurtma topilmadi. Qo'lda tekshiring.</i>`,
+          { parse_mode: "HTML" },
         );
       return res.json({ ok: true, matched: false });
     }
+
     await notify(
       order.user_id,
-      `✅ ${som(amount)} to'lovingiz tasdiqlandi. UC tez orada tushiriladi.`,
+      `✅ <b>To'lovingiz qabul qilindi!</b>\n` +
+        `Buyurtma: #${order.id}\n` +
+        `Paket: <b>${order.uc_amount} UC</b>\n` +
+        `PUBG ID: <code>${order.pubg_id}</code>\n` +
+        `Nickname: <b>${order.nickname || "kiritilmagan"}</b>\n` +
+        `Summa: <b>${som(amount)}</b>\n\n` +
+        `UC tez orada akkauntingizga tushiriladi.`,
+      { parse_mode: "HTML" },
     );
+
+    const buyerTag = order.username
+      ? `@${order.username}`
+      : `<a href="tg://user?id=${order.user_id}">${order.full_name || "Mijoz"}</a>`;
+    const adminText =
+      `💰 <b>Yangi to'langan buyurtma #${order.id}</b>\n\n` +
+      `👤 Mijoz: ${buyerTag} (<code>${order.user_id}</code>)\n` +
+      `💎 Paket: <b>${order.uc_amount} UC</b>\n` +
+      `🎮 PUBG ID: <code>${order.pubg_id}</code>\n` +
+      `🏷 Nickname: <b>${order.nickname || "—"}</b>\n` +
+      `💵 To'lov: <b>${som(amount)}</b>\n` +
+      `📈 Sof foyda: <b>${som(order.profit_uzs)}</b>`;
+
     for (const id of ADMIN_IDS)
-      await notify(
-        id,
-        `💰 Buyurtma #${order.id}\nPUBG ID: ${order.pubg_id}\nSumma: ${som(amount)}\nFoyda: ${som(order.profit_uzs)}`,
-        {
-          reply_markup: new InlineKeyboard().text(
-            "✅ UC tashlandi",
-            `uc_done:${order.id}`,
-          ),
-        },
-      );
-    res.json({ ok: true, matched: true });
+      await notify(id, adminText, {
+        parse_mode: "HTML",
+        reply_markup: new InlineKeyboard().text(
+          "✅ UC tashlandi",
+          `uc_done:${order.id}`,
+        ),
+      });
+
+    res.json({ ok: true, matched: true, orderId: order.id });
   }),
 );
 
