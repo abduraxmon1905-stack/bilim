@@ -39,8 +39,8 @@ export default function Home() {
   const [mlUserId, setMlUserId] = useState("");
   const [mlZoneId, setMlZoneId] = useState("");
 
-  const [nickname, setNickname] = useState(null);
-  const [manualNickname, setManualNickname] = useState("");
+  const [nickname, setNickname] = useState("");
+  const [foundNick, setFoundNick] = useState(false);
   const [checkingId, setCheckingId] = useState(false);
 
   const [order, setOrder] = useState(null);
@@ -79,7 +79,7 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    setNickname(null);
+    setFoundNick(false);
     if (!valid) return;
 
     const timer = setTimeout(() => {
@@ -90,7 +90,10 @@ export default function Home() {
         zoneId: isPubg ? undefined : mlZoneId,
       })
         .then((d) => {
-          if (d.found && d.nickname) setNickname(d.nickname);
+          if (d.found && d.nickname) {
+            setNickname(d.nickname);
+            setFoundNick(true);
+          }
         })
         .catch(() => {})
         .finally(() => setCheckingId(false));
@@ -114,8 +117,8 @@ export default function Home() {
   function switchGame(next) {
     setGame(next);
     setPkg(null);
-    setNickname(null);
-    setManualNickname("");
+    setNickname("");
+    setFoundNick(false);
     setError("");
     buzz();
   }
@@ -149,7 +152,7 @@ export default function Home() {
         const data = await api("/api/create-order", {
           packageId: pkg.id,
           pubgId,
-          nickname: (nickname || manualNickname).trim(),
+          nickname: nickname.trim(),
         });
         setStatus("pending");
         setNow(Date.now());
@@ -247,12 +250,25 @@ export default function Home() {
         )}
       </div>
 
+      {/* Doimiy Nickname input maydoni */}
+      <h2>Nickname</h2>
+      <div className="group">
+        <input
+          aria-label="Nickname"
+          placeholder="O‘yindagi nickname (masalan: ProPlayer)"
+          value={nickname}
+          onChange={(e) => {
+            setNickname(e.target.value.slice(0, 80));
+            setFoundNick(false);
+          }}
+        />
+      </div>
       {checkingId && (
         <p style={{ fontSize: 13, color: "var(--sub)", margin: "6px 14px 0" }}>
-          O‘yinchi qidirilmoqda…
+          O‘yinchi avtomatik qidirilmoqda…
         </p>
       )}
-      {!checkingId && nickname && (
+      {!checkingId && foundNick && nickname && (
         <p
           style={{
             fontSize: 14,
@@ -261,18 +277,8 @@ export default function Home() {
             margin: "6px 14px 0",
           }}
         >
-          ✓ O‘yinchi: {nickname}
+          ✓ O‘yinchi topildi: {nickname}
         </p>
-      )}
-      {!checkingId && !nickname && valid && isPubg && (
-        <div className="group" style={{ marginTop: 8 }}>
-          <input
-            aria-label="PUBG Nickname"
-            placeholder="O‘yindagi nickname (ixtiyoriy)"
-            value={manualNickname}
-            onChange={(e) => setManualNickname(e.target.value.slice(0, 80))}
-          />
-        </div>
       )}
 
       <h2>{isPubg ? "UC miqdori" : "Olmos miqdori"}</h2>
