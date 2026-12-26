@@ -10,20 +10,17 @@ const bot = new Bot(process.env.BOT_TOKEN);
 const CHANNEL_ID = Number(process.env.CHANNEL_ID);
 const ADMIN_IDS = (process.env.ADMIN_IDS || "")
   .split(",")
-  .map(Number)
+  .map((s) => Number(s.trim()))
   .filter(Boolean);
 
 const isAdmin = (id) => ADMIN_IDS.includes(Number(id));
 const som = (n) => `${Number(n || 0).toLocaleString("ru-RU")} so'm`;
 
-// Kanal postidan narxni aniq ajratib olish (600ming, 1.2 mln, 600 000 so'm, 600k)
 function extractAccountPrice(text) {
   if (!text) return null;
   const clean = text.replace(/[‘’ʻʼ`]/g, "'");
-
   const narxMatch = clean.match(/narxi\s*[:\-]?\s*([^\n]+)/i);
   const target = narxMatch ? narxMatch[1] : clean;
-
   const pLower = target.toLowerCase().replace(/\s+/g, "");
   const numMatch = pLower.match(/(\d+(?:[.,]\d+)?)/);
   if (!numMatch) return null;
@@ -40,16 +37,13 @@ function extractAccountPrice(text) {
     const val = Number(fullMatch[1].replace(/\D/g, ""));
     if (val >= 10_000) return val;
   }
-
   return null;
 }
 
-// Dinamik narx oraliqlarini eng kam (min) va eng ko'p (max) narxga qarab yasash
 function buildDynamicRanges(prices) {
   if (!prices.length) return [];
   const minPrice = Math.min(...prices);
   const maxPrice = Math.max(...prices);
-
   if (minPrice === maxPrice) {
     return [
       {
@@ -100,13 +94,11 @@ const notify = (id, text, extra) =>
     .sendMessage(id, text, extra)
     .catch((e) => console.error("[SEND]", e.message));
 
-// Bosh menyu klaviaturasi (Adminlar uchun Admin panel tugmasi ham chiqadi)
 const mainMenuKb = (userId) => {
   const kb = new InlineKeyboard()
     .webApp("💎 UC / Olmos sotib olish", process.env.WEBAPP_URL)
     .row()
     .text("🎮 PUBG akkauntlar", "accounts");
-
   if (isAdmin(userId)) {
     kb.row().text("📊 Admin panel (Hisobot & Navbat)", "admin_panel");
   }
@@ -132,7 +124,6 @@ bot.command("start", async (ctx) => {
   });
 });
 
-// Admin buyrug'i
 bot.command("admin", async (ctx) => {
   if (!isAdmin(ctx.from.id)) return;
   await ctx.reply("🛠 <b>Admin panel</b>\nKerakli bo‘limni tanlang:", {
@@ -141,7 +132,6 @@ bot.command("admin", async (ctx) => {
   });
 });
 
-// Admin panelga kirish (tugma orqali)
 bot.callbackQuery("admin_panel", async (ctx) => {
   if (!isAdmin(ctx.from.id)) return ctx.answerCallbackQuery("Ruxsat yo'q");
   await ctx.answerCallbackQuery();
@@ -158,7 +148,6 @@ bot.callbackQuery("admin_panel", async (ctx) => {
     );
 });
 
-// Oylik va bugungi hisobot (aylanma + foyda + buyurtmalar soni)
 bot.callbackQuery("admin_stats", async (ctx) => {
   if (!isAdmin(ctx.from.id)) return ctx.answerCallbackQuery("Ruxsat yo'q");
   await ctx.answerCallbackQuery();
@@ -221,7 +210,6 @@ bot.callbackQuery("admin_stats", async (ctx) => {
     .catch(() => {});
 });
 
-// UC tushirilishi kerak bo'lgan to'langan buyurtmalar ro'yxati
 bot.callbackQuery("admin_pending", async (ctx) => {
   if (!isAdmin(ctx.from.id)) return ctx.answerCallbackQuery("Ruxsat yo'q");
   await ctx.answerCallbackQuery();
@@ -278,7 +266,6 @@ bot.callbackQuery("admin_pending", async (ctx) => {
   await ctx.reply("Admin panelga qaytish:", { reply_markup: backKb });
 });
 
-// Bosh menyuga qaytish (Orqaga)
 bot.callbackQuery("home", async (ctx) => {
   await ctx.answerCallbackQuery();
   await ctx
@@ -294,17 +281,14 @@ bot.callbackQuery("home", async (ctx) => {
     );
 });
 
-// 1. Dinamik byudjet tanlash menyusi
 bot.callbackQuery("accounts", async (ctx) => {
   await ctx.answerCallbackQuery();
-
   const { rows } = await pool.query(
     `SELECT price_uzs FROM accounts
      WHERE status = 'available' AND price_uzs IS NOT NULL`,
   );
 
   const backHomeKb = new InlineKeyboard().text("🏠 Bosh menyu", "home");
-
   if (!rows.length) {
     return ctx
       .editMessageText(
@@ -321,13 +305,11 @@ bot.callbackQuery("accounts", async (ctx) => {
 
   const kb = new InlineKeyboard();
   let addedInRow = 0;
-
   for (const r of dynamicRanges) {
     kb.text(`${r.label} (${r.count})`, `budget:${r.min}:${r.max}`);
     addedInRow++;
     if (addedInRow % 2 === 0) kb.row();
   }
-
   if (addedInRow % 2 !== 0) kb.row();
   kb.text(`📋 Barchasini ko‘rish (${prices.length} ta)`, "budget:0:999999999");
   kb.row().text("🏠 Bosh menyu", "home");
@@ -338,15 +320,11 @@ bot.callbackQuery("accounts", async (ctx) => {
         `📉 Eng arzon: <b>${som(minPrice)}</b>\n` +
         `📈 Eng qimmat: <b>${som(maxPrice)}</b>\n` +
         `<i>Faqat hozir sotuvda bor narxlar asosida filtrlangan.</i>`,
-      {
-        parse_mode: "HTML",
-        reply_markup: kb,
-      },
+      { parse_mode: "HTML", reply_markup: kb },
     )
     .catch(() => {});
 });
 
-// 2. Tanlangan byudjet bo'yicha akkauntlarni (video va rasmlari bilan) yuborish
 bot.callbackQuery(/^budget:(\d+):(\d+)$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   const min = Number(ctx.match[1]);
@@ -395,7 +373,6 @@ bot.callbackQuery(/^budget:(\d+):(\d+)$/, async (ctx) => {
   });
 });
 
-// Kanal sinxronizatsiyasi
 bot.on(["channel_post", "edited_channel_post"], async (ctx) => {
   const post = ctx.msg;
   if (post.chat.id !== CHANNEL_ID) return;
@@ -426,7 +403,6 @@ bot.on(["channel_post", "edited_channel_post"], async (ctx) => {
   );
 });
 
-// Admin "UC tashlandi" tugmasini bosganda
 bot.callbackQuery(/^uc_done:(\d+)$/, async (ctx) => {
   if (!isAdmin(ctx.from.id)) return ctx.answerCallbackQuery("Ruxsat yo'q");
   const { rows } = await pool.query(
@@ -482,6 +458,7 @@ function auth(req, res, next) {
 }
 
 app.get("/", (req, res) => res.send("OK"));
+
 app.get(
   "/api/uc-packages",
   wrap(async (req, res) => {
@@ -492,7 +469,6 @@ app.get(
   }),
 );
 
-// O'yinchi ID orqali Nickname tekshirish (PUBG va MLBB)
 app.post(
   "/api/check-id",
   wrap(async (req, res) => {
@@ -547,7 +523,6 @@ app.post(
             }
           } catch (_) {}
         }
-
         return res.json({ found: false, nickname: null });
       }
 
@@ -559,7 +534,6 @@ app.post(
   }),
 );
 
-// Buyurtma yaratish (PUBG ID + Nickname bilan)
 app.post(
   "/api/create-order",
   auth,
@@ -633,7 +607,6 @@ app.get(
   }),
 );
 
-// MacroDroid SMS Webhook (mijoz va adminga to'liq ma'lumot yuboradi)
 app.post(
   "/api/payment-webhook",
   wrap(async (req, res) => {

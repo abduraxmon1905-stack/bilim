@@ -17,7 +17,7 @@ pool.on("error", (e) => console.error("[DB]", e.message));
 const addProfit = (cost, percent = 10) =>
   Math.ceil((cost * (100 + percent)) / 10000) * 100;
 
-// [UC, Midasbuy tannarxi so'mda] - O'ZINGIZNING HAQIQIY NARXLARINGIZNI YOZING
+// [UC, Midasbuy tannarxi so'mda]
 const PACKAGES = [
   [60, 12000],
   [325, 58000],
@@ -66,7 +66,6 @@ async function initDB() {
     );
   `);
 
-  // Eski bazada nickname ustuni bo'lmasa avtomatik qo'shib qo'yadi
   await pool.query(
     `ALTER TABLE uc_orders ADD COLUMN IF NOT EXISTS nickname VARCHAR(100);`,
   );

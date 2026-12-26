@@ -6,7 +6,6 @@ const som = (n) => `${Number(n).toLocaleString("ru-RU")} so‘m`;
 const tg = () => window.Telegram?.WebApp;
 const buzz = () => tg()?.HapticFeedback?.selectionChanged();
 
-// Mobile Legends namuna paketlari (keyinroq backend bazasiga ulash mumkin)
 const MLBB_PACKAGES = [
   { id: "ml-86", amount: 86, price_uzs: 19000 },
   { id: "ml-172", amount: 172, price_uzs: 38000 },
@@ -31,19 +30,17 @@ async function api(path, body) {
 }
 
 export default function Home() {
-  const [game, setGame] = useState("pubg"); // 'pubg' | 'mlbb'
-  const [theme, setTheme] = useState("auto"); // 'auto' | 'light' | 'dark'
+  const [game, setGame] = useState("pubg");
+  const [theme, setTheme] = useState("auto");
   const [packages, setPackages] = useState(null);
   const [pkg, setPkg] = useState(null);
 
-  // PUBG
   const [pubgId, setPubgId] = useState("");
-  // MLBB
   const [mlUserId, setMlUserId] = useState("");
   const [mlZoneId, setMlZoneId] = useState("");
 
-  // Nickname tekshirish
   const [nickname, setNickname] = useState(null);
+  const [manualNickname, setManualNickname] = useState("");
   const [checkingId, setCheckingId] = useState(false);
 
   const [order, setOrder] = useState(null);
@@ -81,7 +78,6 @@ export default function Home() {
     load();
   }, []);
 
-  // ID kiritilganda o'yinchi nickname'ini avtomatik tekshirish
   useEffect(() => {
     setNickname(null);
     if (!valid) return;
@@ -119,6 +115,7 @@ export default function Home() {
     setGame(next);
     setPkg(null);
     setNickname(null);
+    setManualNickname("");
     setError("");
     buzz();
   }
@@ -152,6 +149,7 @@ export default function Home() {
         const data = await api("/api/create-order", {
           packageId: pkg.id,
           pubgId,
+          nickname: (nickname || manualNickname).trim(),
         });
         setStatus("pending");
         setNow(Date.now());
@@ -194,7 +192,6 @@ export default function Home() {
         </button>
       </div>
 
-      {/* iOS Segmented Control */}
       <div className="segmented" role="tablist">
         <button
           role="tab"
@@ -250,7 +247,6 @@ export default function Home() {
         )}
       </div>
 
-      {/* Nickname natijasi */}
       {checkingId && (
         <p style={{ fontSize: 13, color: "var(--sub)", margin: "6px 14px 0" }}>
           O‘yinchi qidirilmoqda…
@@ -267,6 +263,16 @@ export default function Home() {
         >
           ✓ O‘yinchi: {nickname}
         </p>
+      )}
+      {!checkingId && !nickname && valid && isPubg && (
+        <div className="group" style={{ marginTop: 8 }}>
+          <input
+            aria-label="PUBG Nickname"
+            placeholder="O‘yindagi nickname (ixtiyoriy)"
+            value={manualNickname}
+            onChange={(e) => setManualNickname(e.target.value.slice(0, 80))}
+          />
+        </div>
       )}
 
       <h2>{isPubg ? "UC miqdori" : "Olmos miqdori"}</h2>

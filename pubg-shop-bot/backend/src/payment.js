@@ -1,14 +1,12 @@
 const NUM = "(\\d{1,3}(?:[ .,]\\d{3})+|\\d+)(?:[.,]\\d{1,2})?(?!\\d)";
 const CUR = "(?:uzs|so'?m|сум)";
 
-// Karta xabaridan faqat KIRIM summasini oladi
 function extractAmount(text) {
   if (typeof text !== "string") return null;
   const t = text
     .toLowerCase()
     .replace(/[\u00a0\u202f\u2009]/g, " ")
     .replace(/[‘’ʻʼ`]/g, "'")
-    // balansni olib tashlash
     .replace(
       new RegExp(
         `(?:💰|💵|balans|баланс|qoldiq|ostatok|остаток|dostupno|доступно|mavjud)[^\\d\\n]*${NUM}(?:\\s*${CUR})?`,
@@ -35,7 +33,6 @@ function extractAmount(text) {
   return m ? Number(m[1].replace(/[ .,]/g, "")) : null;
 }
 
-// Noyob summa. Tranzaksiya ichida chaqiriladi; 60 daqiqa ichida summa takrorlanmaydi
 async function generateUniqueAmount(db, basePrice) {
   const { rows } = await db.query(
     `SELECT amount_uzs FROM uc_orders WHERE created_at >= NOW() - INTERVAL '60 minutes'`,
