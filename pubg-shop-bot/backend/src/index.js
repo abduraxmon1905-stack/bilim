@@ -12,19 +12,85 @@ const ADMIN_IDS = (process.env.ADMIN_IDS || "")
   .split(",")
   .map(Number)
   .filter(Boolean);
+
 const som = (n) => `${Number(n).toLocaleString("ru-RU")} so'm`;
 
-// Dinamik narx oraliqlari (faqat ichida akkaunt borlari ko'rsatiladi)
-const PRICE_RANGES = [
-  { label: "💵 100 ming gacha", min: 0, max: 100000 },
-  { label: "💵 100 – 200 ming", min: 100001, max: 200000 },
-  { label: "💵 200 – 300 ming", min: 200001, max: 300000 },
-  { label: "💵 300 – 500 ming", min: 300001, max: 500000 },
-  { label: "💵 500 – 700 ming", min: 500001, max: 700000 },
-  { label: "💵 700 ming – 1 mln", min: 700001, max: 1000000 },
-  { label: "💎 1 – 1.5 mln", min: 1000001, max: 1500000 },
-  { label: "👑 1.5 mln dan yuqori", min: 1500001, max: 999999999 },
-];
+// Kanal postidan narxni aniq ajratib olish (600ming, 1.2 mln, 600 000 so'm, 600k)
+function extractAccountPrice(text) {
+  if (!text) return null;
+  const clean = text.replace(/[‘’ʻʼ`]/g, "'");
+
+  // 1-usul: "Narxi: 600ming" / "Narxi: 1.5 mln" / "Narxi: 600 000"
+  const narxMatch = clean.match(/narxi\s*[:\-]?\s*([^\n]+)/i);
+  const target = narxMatch ? narxMatch[1] : clean;
+
+  const pLower = target.toLowerCase().replace(/\s+/g, "");
+  const numMatch = pLower.match(/(\d+(?:[.,]\d+)?)/);
+  if (!numMatch) return null;
+
+  // "600ming", "600k", "1.2mln", "1,5million"
+  if (/mln|million/i.test(pLower)) {
+    return Math.round(parseFloat(numMatch[1].replace(",", ".")) * 1_000_000);
+  }
+  if (/ming|k\b|k$/i.test(pLower)) {
+    return Math.round(parseFloat(numMatch[1].replace(",", ".")) * 1_000);
+  }
+
+  // "600 000 so'm" / "600,000 uzs"
+  const fullMatch = target.match(/(\d[\d .,]*)[\s]*(?:so'?m|uzs|сум)?/i);
+  if (fullMatch) {
+    const val = Number(fullMatch[1].replace(/\D/g, ""));
+    if (val >= 10_000) return val;
+  }
+
+  return null;
+}
+
+// Dinamik narx oraliqlarini eng kam (min) va eng ko'p (max) narxga qarab yasash
+function buildDynamicRanges(prices) {
+  if (!prices.length) return [];
+  const minPrice = Math.min(...prices);
+  const maxPrice = Math.max(...prices);
+
+  // Hamma akkaunt bir xil narxda yoki 1 ta bo'lsa
+  if (minPrice === maxPrice) {
+    return [
+      {
+        label: `💵 ${som(minPrice)}`,
+        min: minPrice,
+        max: maxPrice,
+        count: prices.length,
+      },
+    ];
+  }
+
+  // 4 ta teng oraliq (10 mingga yaxlitlangan)
+  const steps = Math.min(4, prices.length);
+  const stepSize =
+    Math.ceil((maxPrice - minPrice) / steps / 10000) * 10000 || 50000;
+  const start = Math.floor(minPrice / 10000) * 10000;
+  const ranges = [];
+
+  for (let i = 0; i < steps; i++) {
+    const rMin = i === 0 ? start : start + i * stepSize + 1;
+    const rMax = i === steps - 1 ? maxPrice : start + (i + 1) * stepSize;
+    const count = prices.filter((p) => p >= rMin && p <= rMax).length;
+
+    if (count > 0) {
+      const fmt = (v) =>
+        v >= 1_000_000
+          ? `${(v / 1_000_000).toFixed(v % 1_000_000 === 0 ? 0 : 1)} mln`
+          : `${Math.round(v / 1000)} ming`;
+      ranges.push({
+        label: `💵 ${fmt(rMin)} – ${fmt(rMax)}`,
+        min: rMin,
+        max: rMax,
+        count,
+      });
+    }
+  }
+  return ranges;
+}
 
 const saveUser = (u) =>
   pool.query(
@@ -32,26 +98,47 @@ const saveUser = (u) =>
      ON CONFLICT (telegram_id) DO UPDATE SET full_name=$2, username=$3`,
     [u.id, u.first_name || "", u.username || ""],
   );
+
 const notify = (id, text, extra) =>
   bot.api
     .sendMessage(id, text, extra)
     .catch((e) => console.error("[SEND]", e.message));
 
+// Bosh menyu klaviaturasi (qayta ishlatish uchun)
+const mainMenuKb = () =>
+  new InlineKeyboard()
+    .webApp("💎 UC / Olmos sotib olish", process.env.WEBAPP_URL)
+    .row()
+    .text("🎮 PUBG akkauntlar", "accounts");
+
+const mainMenuText = (name) =>
+  `Salom, ${name}! 👋\nPastdagi <b>💎 Do‘kon</b> tugmasi orqali UC va Olmos sotib oling yoki sotuvdagi akkauntlarni ko‘ring.`;
+
 bot.command("start", async (ctx) => {
   await saveUser(ctx.from);
-  await ctx.reply(
-    `Salom, ${ctx.from.first_name}! 👋\nPastdagi <b>💎 Do‘kon</b> tugmasi orqali UC va Olmos sotib oling yoki sotuvdagi akkauntlarni ko‘ring.`,
-    {
-      parse_mode: "HTML",
-      reply_markup: new InlineKeyboard()
-        .webApp("💎 UC / Olmos sotib olish", process.env.WEBAPP_URL)
-        .row()
-        .text("🎮 PUBG akkauntlar", "accounts"),
-    },
-  );
+  await ctx.reply(mainMenuText(ctx.from.first_name), {
+    parse_mode: "HTML",
+    reply_markup: mainMenuKb(),
+  });
 });
 
-// 1. Dinamik byudjet tanlash menyusi (faqat mavjud narxlar chiqadi)
+// Bosh menyuga qaytish (Orqaga)
+bot.callbackQuery("home", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await ctx
+    .editMessageText(mainMenuText(ctx.from.first_name), {
+      parse_mode: "HTML",
+      reply_markup: mainMenuKb(),
+    })
+    .catch(() =>
+      ctx.reply(mainMenuText(ctx.from.first_name), {
+        parse_mode: "HTML",
+        reply_markup: mainMenuKb(),
+      }),
+    );
+});
+
+// 1. Dinamik byudjet tanlash menyusi (eng kam va eng ko'p narx asosida)
 bot.callbackQuery("accounts", async (ctx) => {
   await ctx.answerCallbackQuery();
 
@@ -60,33 +147,41 @@ bot.callbackQuery("accounts", async (ctx) => {
      WHERE status = 'available' AND price_uzs IS NOT NULL`,
   );
 
+  const backHomeKb = new InlineKeyboard().text("🏠 Bosh menyu", "home");
+
   if (!rows.length) {
     return ctx
       .editMessageText(
         "😔 Hozircha sotuvda akkaunt yo‘q. Keyinroq qaytib keling.",
+        { reply_markup: backHomeKb },
       )
       .catch(() => {});
   }
 
   const prices = rows.map((r) => Number(r.price_uzs));
+  const minPrice = Math.min(...prices);
+  const maxPrice = Math.max(...prices);
+  const dynamicRanges = buildDynamicRanges(prices);
+
   const kb = new InlineKeyboard();
   let addedInRow = 0;
 
-  for (const r of PRICE_RANGES) {
-    const count = prices.filter((p) => p >= r.min && p <= r.max).length;
-    if (count > 0) {
-      kb.text(`${r.label} (${count})`, `budget:${r.min}:${r.max}`);
-      addedInRow++;
-      if (addedInRow % 2 === 0) kb.row();
-    }
+  for (const r of dynamicRanges) {
+    kb.text(`${r.label} (${r.count})`, `budget:${r.min}:${r.max}`);
+    addedInRow++;
+    if (addedInRow % 2 === 0) kb.row();
   }
 
   if (addedInRow % 2 !== 0) kb.row();
   kb.text(`📋 Barchasini ko‘rish (${prices.length} ta)`, "budget:0:999999999");
+  kb.row().text("🏠 Bosh menyu", "home");
 
   await ctx
     .editMessageText(
-      "💰 <b>Byudjetingizni tanlang:</b>\n<i>Faqat hozir sotuvda bor narxlar ko‘rsatilgan.</i>",
+      `💰 <b>Byudjetingizni tanlang:</b>\n` +
+        `📉 Eng arzon: <b>${som(minPrice)}</b>\n` +
+        `📈 Eng qimmat: <b>${som(maxPrice)}</b>\n` +
+        `<i>Faqat hozir sotuvda bor narxlar asosida filtrlangan.</i>`,
       {
         parse_mode: "HTML",
         reply_markup: kb,
@@ -112,10 +207,10 @@ bot.callbackQuery(/^budget:(\d+):(\d+)$/, async (ctx) => {
     [min, max],
   );
 
-  const backKb = new InlineKeyboard().text(
-    "🔙 Boshqa narx tanlash",
-    "accounts",
-  );
+  const backKb = new InlineKeyboard()
+    .text("🔙 Boshqa narx tanlash", "accounts")
+    .row()
+    .text("🏠 Bosh menyu", "home");
 
   if (!rows.length) {
     return ctx
@@ -136,7 +231,6 @@ bot.callbackQuery(/^budget:(\d+):(\d+)$/, async (ctx) => {
     try {
       await ctx.api.copyMessage(ctx.chat.id, a.channel_id, a.message_id);
     } catch (e) {
-      // Agar post kanaldan o'chirilgan bo'lsa, xato bermasdan keyingisiga o'tadi
       console.error("[COPY]", a.message_id, e.message);
     }
   }
@@ -152,13 +246,29 @@ bot.on(["channel_post", "edited_channel_post"], async (ctx) => {
   if (post.chat.id !== CHANNEL_ID) return;
   const text = post.text || post.caption || "";
   if (!text) return;
-  const m = text.match(/(\d[\d .,]*)[ ]*(?:so['‘’ʻ`]?m|uzs|сум)/i);
-  const price = m ? Number(m[1].replace(/\D/g, "")) : null;
+
+  // PUBG akkaunt postini tekshirish
+  const lower = text.toLowerCase();
+  const isAccountPost =
+    lower.includes("akkaunt") ||
+    lower.includes("akaunt") ||
+    lower.includes("global") ||
+    lower.includes("lvl") ||
+    lower.includes("narxi") ||
+    lower.includes("sotildi");
+
+  if (!isAccountPost) return;
+
+  const price = extractAccountPrice(text);
   const status = /sotildi|продано/i.test(text) ? "sold" : "available";
+
   await pool.query(
     `INSERT INTO accounts (channel_id, message_id, description, price_uzs, status) VALUES ($1,$2,$3,$4,$5)
      ON CONFLICT (channel_id, message_id) DO UPDATE SET description=$3, price_uzs=$4, status=$5`,
     [post.chat.id, post.message_id, text, price, status],
+  );
+  console.log(
+    `[CHANNEL] Post #${post.message_id} saqlandi: narx=${price}, status=${status}`,
   );
 });
 
@@ -193,7 +303,7 @@ const wrap = (fn) => (req, res) =>
       .json({ error: "Server xatosi. Birozdan so'ng qayta urining." });
   });
 
-// Telegram initData imzosini tekshirish: userId ni soxtalashtirib bo'lmaydi
+// Telegram initData imzosini tekshirish
 function auth(req, res, next) {
   const p = new URLSearchParams(req.headers["x-init-data"] || "");
   const hash = p.get("hash");
@@ -231,8 +341,9 @@ app.post(
   "/api/check-id",
   wrap(async (req, res) => {
     const { game, userId, zoneId } = req.body || {};
+    const cleanId = String(userId || "").trim();
 
-    if (!userId || !/^\d{5,15}$/.test(String(userId))) {
+    if (!cleanId || !/^\d{5,15}$/.test(cleanId)) {
       return res.status(400).json({ error: "Noto'g'ri ID formati" });
     }
 
@@ -244,7 +355,8 @@ app.post(
             .json({ error: "Zone ID 3–6 ta raqam bo'lishi kerak" });
         }
         const r = await fetch(
-          `https://api.isan.eu.org/nickname/ml?id=${encodeURIComponent(userId)}&zone=${encodeURIComponent(zoneId)}`,
+          `https://api.isan.eu.org/nickname/ml?id=${encodeURIComponent(cleanId)}&zone=${encodeURIComponent(zoneId)}`,
+          { signal: AbortSignal.timeout(6000) },
         );
         const data = await r.json().catch(() => null);
         if (data?.success && data?.name) {
@@ -254,13 +366,34 @@ app.post(
       }
 
       if (game === "pubg") {
-        const r = await fetch(
-          `https://api.isan.eu.org/nickname/pubgm?id=${encodeURIComponent(userId)}`,
-        );
-        const data = await r.json().catch(() => null);
-        if (data?.success && data?.name) {
-          return res.json({ found: true, nickname: data.name });
+        // 1-urinish: api.isan.eu.org
+        try {
+          const r = await fetch(
+            `https://api.isan.eu.org/nickname/pubgm?id=${encodeURIComponent(cleanId)}`,
+            { signal: AbortSignal.timeout(5000) },
+          );
+          const data = await r.json().catch(() => null);
+          if (data?.success && data?.name) {
+            return res.json({ found: true, nickname: data.name });
+          }
+        } catch (_) {}
+
+        // 2-urinish: .env da qo'shimcha PUBG API berilgan bo'lsa
+        if (process.env.PUBG_CHECK_API_URL) {
+          try {
+            const r2 = await fetch(
+              `${process.env.PUBG_CHECK_API_URL}${encodeURIComponent(cleanId)}`,
+              { signal: AbortSignal.timeout(5000) },
+            );
+            const data2 = await r2.json().catch(() => null);
+            const nick =
+              data2?.nickname || data2?.name || data2?.result?.nickname;
+            if (nick) {
+              return res.json({ found: true, nickname: nick });
+            }
+          } catch (_) {}
         }
+
         return res.json({ found: false, nickname: null });
       }
 
@@ -285,7 +418,7 @@ app.post(
     const db = await pool.connect();
     try {
       await db.query("BEGIN");
-      await db.query("SELECT pg_advisory_xact_lock(1)"); // bir xil summa berilmasin
+      await db.query("SELECT pg_advisory_xact_lock(1)");
       const pkg = (
         await db.query("SELECT * FROM uc_packages WHERE id=$1 AND is_active", [
           packageId,
@@ -384,7 +517,6 @@ app.post(
 
 initDB()
   .then(async () => {
-    // Skrepkaning yoniga doimiy Web App (Menu Button) tugmasini o'rnatish
     if (process.env.WEBAPP_URL) {
       await bot.api
         .setChatMenuButton({
